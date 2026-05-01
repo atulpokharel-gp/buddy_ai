@@ -1,0 +1,14 @@
+# Optional advanced features — install as needed
+playwright>=1.48.0
+pynput>=1.7.7
+pyautogui>=0.9.54
+pywinauto>=0.6.8 ; sys_platform == 'win32'
+openai-whisper>=20231117
+SpeechRecognition>=3.10.4
+pyttsx3>=2.90
+PyAudio>=0.2.14
+anthropic>=0.37.0
+groq>=0.11.0
+sentence-transformers>=3.1.1
+bleak>=0.22.0
+ssdpy>=0.4.1

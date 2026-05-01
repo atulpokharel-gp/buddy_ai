@@ -1,0 +1,913 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Guide — your local AI</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script defer src="https://unpkg.com/alpinejs@3.13.10/dist/cdn.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+<style>
+:root{
+  --bg:#05060a; --bg2:#0a0d14; --surface:rgba(20,24,34,.65); --line:rgba(255,255,255,.07);
+  --txt:#e8ecf2; --muted:#8a93a8; --accent:#7c5cff; --accent2:#22d3ee; --green:#4ade80; --red:#ef4444; --orange:#f59e0b;
+}
+*{box-sizing:border-box}
+html,body{background:var(--bg);color:var(--txt);font-family:'Inter','SF Pro Display',system-ui,sans-serif;overflow:hidden}
+body{
+  background:
+    radial-gradient(1200px 600px at 20% -10%, rgba(124,92,255,.18), transparent 60%),
+    radial-gradient(900px 600px at 90% 110%, rgba(34,211,238,.14), transparent 60%),
+    var(--bg);
+}
+.glass{background:var(--surface);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--line);}
+.tab-active{background:linear-gradient(135deg,var(--accent),#5c89ff);color:#fff;box-shadow:0 6px 20px rgba(124,92,255,.35)}
+.scroll-pretty::-webkit-scrollbar{width:6px}.scroll-pretty::-webkit-scrollbar-thumb{background:#2a3140;border-radius:6px}
+pre{white-space:pre-wrap;word-break:break-word}
+
+/* Animated guide orb */
+.orb-wrap{position:relative;width:120px;height:120px}
+.orb{position:absolute;inset:0;border-radius:50%;
+  background:radial-gradient(circle at 30% 30%, #b3a4ff, #7c5cff 35%, #2c1d6b 75%, #07071a 100%);
+  box-shadow: 0 0 40px rgba(124,92,255,.55), inset 0 0 30px rgba(255,255,255,.15);
+  animation: orbFloat 6s ease-in-out infinite;}
+.orb.listening{box-shadow: 0 0 60px rgba(34,211,238,.7), inset 0 0 30px rgba(255,255,255,.25); animation: orbListen 1.4s ease-in-out infinite;}
+.orb.busy{box-shadow: 0 0 60px rgba(245,158,11,.7); animation: orbSpin 2.4s linear infinite}
+.orb.stopped{filter:saturate(.4) brightness(.6); box-shadow: 0 0 30px rgba(239,68,68,.6)}
+.orb-ring{position:absolute;inset:-12px;border-radius:50%;border:1px solid rgba(124,92,255,.35);animation: ring 4s linear infinite}
+.orb-ring.r2{inset:-22px;border-color:rgba(34,211,238,.25);animation-duration:6s;animation-direction:reverse}
+@keyframes orbFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@keyframes orbListen{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
+@keyframes orbSpin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+@keyframes ring{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+
+.gradient-text{background:linear-gradient(135deg,#b3a4ff,#22d3ee);-webkit-background-clip:text;background-clip:text;color:transparent}
+
+.btn{padding:.55rem 1rem;border-radius:.6rem;font-size:.85rem;font-weight:500;transition:transform .1s ease, box-shadow .15s ease}
+.btn:hover{transform:translateY(-1px)}
+.btn-primary{background:linear-gradient(135deg,var(--accent),#5c89ff);color:#fff;box-shadow:0 6px 18px rgba(124,92,255,.3)}
+.btn-danger{background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;box-shadow:0 6px 18px rgba(239,68,68,.35)}
+.btn-ghost{background:rgba(255,255,255,.05);color:var(--txt);border:1px solid var(--line)}
+.chip{padding:2px 9px;border-radius:999px;font-size:11px;background:rgba(255,255,255,.06);border:1px solid var(--line)}
+.chip.green{background:rgba(74,222,128,.12);color:#86efac;border-color:rgba(74,222,128,.3)}
+.chip.red{background:rgba(239,68,68,.12);color:#fca5a5;border-color:rgba(239,68,68,.3)}
+.chip.orange{background:rgba(245,158,11,.12);color:#fbbf24;border-color:rgba(245,158,11,.3)}
+.chip.blue{background:rgba(34,211,238,.12);color:#7dd3fc;border-color:rgba(34,211,238,.3)}
+.chip.violet{background:rgba(124,92,255,.14);color:#c4b5fd;border-color:rgba(124,92,255,.35)}
+.input{display:block;width:100%;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,.04);border:1px solid var(--line);color:#e6e9ef;font-size:12px;outline:none}
+.input:focus{border-color:#7c5cff}
+
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;animation:pulse 1.5s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+
+/* Voice prompt overlay */
+.voice-overlay{position:fixed;inset:0;background:rgba(5,6,10,.85);backdrop-filter:blur(8px);z-index:50;display:flex;align-items:center;justify-content:center;animation:fadeIn .25s ease}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+.voice-card{max-width:520px;width:90%;text-align:center;padding:2.4rem 2rem;border-radius:1.2rem}
+
+/* Audio bars */
+.bars{display:inline-flex;gap:3px;align-items:center;height:14px}
+.bars span{display:inline-block;width:3px;background:linear-gradient(180deg,#22d3ee,#7c5cff);border-radius:3px;animation:bar 1.1s ease-in-out infinite}
+.bars span:nth-child(2){animation-delay:.1s}.bars span:nth-child(3){animation-delay:.2s}.bars span:nth-child(4){animation-delay:.3s}.bars span:nth-child(5){animation-delay:.4s}
+@keyframes bar{0%,100%{height:4px}50%{height:14px}}
+
+/* Setup wizard */
+.setup-card{max-width:600px}
+
+/* Card hover */
+.hov:hover{border-color:rgba(124,92,255,.5);transform:translateY(-1px);transition:.2s}
+
+table.k-v td{padding:4px 8px;font-size:13px}
+table.k-v td:first-child{color:var(--muted);width:40%}
+
+.no-spin::-webkit-outer-spin-button,.no-spin::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.tooltip{position:relative}
+.tooltip:hover::after{content:attr(data-tip);position:absolute;bottom:-28px;left:50%;transform:translateX(-50%);background:#000;padding:3px 8px;border-radius:4px;font-size:11px;white-space:nowrap;z-index:10}
+
+/* Live activity ticker */
+.ticker{height:28px;display:flex;align-items:center;gap:.6rem;padding:0 1rem;border-bottom:1px solid var(--line);font-size:11px;font-family:'JetBrains Mono',ui-monospace,monospace;overflow:hidden;background:rgba(124,92,255,.04)}
+.ticker .pill{padding:1px 7px;border-radius:999px;background:rgba(124,92,255,.15);color:#c4b5fd;border:1px solid rgba(124,92,255,.3);font-size:10px;flex-shrink:0}
+.ticker .live-dot{width:6px;height:6px;border-radius:50%;background:#4ade80;flex-shrink:0;animation:pulse 1.6s infinite}
+.ticker-line{display:flex;gap:.4rem;align-items:center;color:var(--muted);min-width:0}
+.ticker-line .a-time{color:#475569;font-size:10px}
+.ticker-line .a-action{color:#7dd3fc}
+.ticker-line .a-detail{color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Code/tool collapsibles */
+.tool-call{margin-top:.5rem;padding:.4rem .6rem;border-radius:.4rem;background:rgba(124,92,255,.08);border:1px solid rgba(124,92,255,.2);font-size:11px;font-family:'JetBrains Mono',ui-monospace,monospace}
+.copy-btn{position:absolute;top:.4rem;right:.4rem;padding:2px 7px;border-radius:4px;background:rgba(255,255,255,.06);border:1px solid var(--line);font-size:10px;color:var(--muted);cursor:pointer;opacity:0;transition:opacity .15s}
+.bubble{position:relative}
+.bubble:hover .copy-btn{opacity:1}
+
+/* Plan panel */
+.plan-step{display:flex;gap:.5rem;align-items:flex-start;padding:.4rem .6rem;border-left:2px solid rgba(124,92,255,.4);margin-bottom:.3rem;font-size:12px}
+.plan-step.done{border-left-color:#4ade80;opacity:.7}
+.plan-step.active{border-left-color:#22d3ee;background:rgba(34,211,238,.06)}
+.step-num{display:inline-flex;width:18px;height:18px;border-radius:50%;background:rgba(124,92,255,.2);color:#c4b5fd;font-size:10px;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px}
+.plan-step.done .step-num{background:rgba(74,222,128,.2);color:#86efac}
+.plan-step.active .step-num{background:rgba(34,211,238,.2);color:#7dd3fc}
+</style>
+</head>
+<body x-data="guide()" x-init="init()" class="min-h-screen">
+
+<!-- ============== SETUP WIZARD (first run mode prompt) ============== -->
+<div x-show="setup.show" x-cloak class="voice-overlay" style="z-index:60">
+  <div class="voice-card glass setup-card">
+    <div class="orb-wrap mx-auto mb-6"><div class="orb-ring"></div><div class="orb-ring r2"></div><div class="orb listening"></div></div>
+    <h1 class="text-3xl font-semibold gradient-text mb-2">Hi, I'm Guide</h1>
+    <p class="text-zinc-300 mb-6">Your local AI assistant. How would you like me to operate?</p>
+    <div class="grid grid-cols-2 gap-4">
+      <button @click="chooseMode('head')" class="glass hov p-5 rounded-xl text-left">
+        <div class="text-2xl mb-1">🪟</div>
+        <div class="font-semibold mb-1">Head mode</div>
+        <div class="text-xs text-zinc-400">Browser + desktop are visible and animated. You can watch what I do.</div>
+      </button>
+      <button @click="chooseMode('headless')" class="glass hov p-5 rounded-xl text-left">
+        <div class="text-2xl mb-1">⌨️</div>
+        <div class="font-semibold mb-1">Headless mode</div>
+        <div class="text-xs text-zinc-400">Terminal-first. I run quietly in the background. Faster, no UI windows pop up.</div>
+      </button>
+    </div>
+    <p class="text-xs text-zinc-500 mt-5">You can change this anytime by saying <span class="text-violet-300">"Guide, switch to headless"</span> or in Settings.</p>
+  </div>
+</div>
+
+<!-- ============== TOP BAR ============== -->
+<header class="flex items-center gap-4 px-6 py-3 border-b" style="border-color:var(--line)">
+  <div class="flex items-center gap-3 font-semibold">
+    <div class="w-9 h-9 rounded-xl flex items-center justify-center text-white" style="background:linear-gradient(135deg,#7c5cff,#22d3ee)">G</div>
+    <div>
+      <div class="text-sm leading-tight">Guide</div>
+      <div class="text-[10px] text-zinc-500 leading-tight">local AI · port <span x-text="port"></span></div>
+    </div>
+  </div>
+  <div class="text-xs text-zinc-400 flex items-center gap-2">
+    <span class="dot" :style="`background:${stopped?'var(--red)':(listening?'var(--accent2)':(thinking?'var(--orange)':'var(--green)'))}`"></span>
+    <span x-text="state.stop?.stopped?'PAUSED':(thinking?'THINKING':(listening?'LISTENING':'READY'))"></span>
+    <span class="opacity-50">·</span>
+    <span class="chip" :class="mode.mode==='head'?'blue':(mode.mode==='headless'?'green':'')" x-text="mode.mode||'no mode'"></span>
+    <span x-show="mode.terminal_active" class="chip orange">terminal active</span>
+    <span class="chip violet tooltip" data-tip="Guide has full control of this PC. Use STOP to halt instantly.">full access</span>
+  </div>
+  <div class="ml-auto flex items-center gap-2">
+    <button @click="toggleListening()" :class="listening?'btn-danger':'btn-ghost'" class="btn flex items-center gap-2">
+      <span x-show="!listening">🎙</span>
+      <span x-show="listening" class="bars"><span></span><span></span><span></span><span></span><span></span></span>
+      <span x-text="listening?'Listening':'Wake'"></span>
+    </button>
+    <button @click="emergencyStop()" class="btn btn-danger font-semibold">⏹ STOP</button>
+    <button x-show="stopped" @click="resume()" class="btn btn-primary">Resume</button>
+  </div>
+</header>
+
+<!-- ============== LIVE ACTIVITY TICKER ============== -->
+<div class="ticker" x-show="audit && audit.length">
+  <span class="live-dot"></span>
+  <span class="pill">LIVE</span>
+  <template x-for="a in audit.slice().reverse().slice(0,4)" :key="a.timestamp+a.action">
+    <div class="ticker-line">
+      <span class="a-time" x-text="(a.timestamp||'').slice(11,19)"></span>
+      <span class="a-action" x-text="a.action"></span>
+      <span class="a-detail" x-text="(a.details||'').slice(0,50)"></span>
+      <span class="opacity-30">·</span>
+    </div>
+  </template>
+</div>
+
+<div class="flex" style="height:calc(100vh - 88px)">
+
+  <!-- ============== SIDEBAR ============== -->
+  <nav class="w-52 border-r p-3 flex flex-col gap-1" style="border-color:var(--line)">
+    <template x-for="t in tabs" :key="t.id">
+      <button @click="setTab(t.id)" :class="tab===t.id?'tab-active':'hover:bg-white/5'"
+              class="text-left px-3 py-2 rounded-lg text-sm flex items-center gap-2.5">
+        <span x-text="t.icon" class="text-base"></span><span x-text="t.label"></span>
+      </button>
+    </template>
+    <div class="mt-auto p-3 glass rounded-xl text-[11px] text-zinc-400">
+      <div class="font-semibold text-zinc-300 mb-1">Try saying</div>
+      <div>"Hey Guide, scan my computer"</div>
+      <div>"Guide, open the terminal"</div>
+      <div class="text-zinc-500 mt-2">Stop wins always.</div>
+    </div>
+  </nav>
+
+  <!-- ============== MAIN ============== -->
+  <main class="flex-1 overflow-hidden flex flex-col">
+
+    <!-- HOME -->
+    <section x-show="tab==='home'" class="flex-1 overflow-y-auto p-8 scroll-pretty">
+      <div class="flex items-center gap-8 mb-8">
+        <div class="orb-wrap" style="width:140px;height:140px">
+          <div class="orb-ring"></div><div class="orb-ring r2"></div>
+          <div class="orb" :class="{'listening':listening,'busy':thinking,'stopped':stopped}"></div>
+        </div>
+        <div>
+          <h1 class="text-3xl font-semibold gradient-text mb-1">Hi, I'm Guide</h1>
+          <p class="text-zinc-400 text-sm">Your private local AI · running on <span class="text-zinc-300" x-text="sysInfo?.os?.hostname||'this PC'"></span></p>
+          <div class="flex gap-2 mt-3 flex-wrap">
+            <button @click="scanPC()" class="btn btn-primary">🔍 Scan my computer</button>
+            <button @click="indexCurrentProject()" class="btn btn-ghost">📂 Index a folder</button>
+            <button @click="tab='chat'" class="btn btn-ghost">💬 Chat</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-3 gap-4 mb-6">
+        <div class="glass rounded-xl p-4 hov">
+          <div class="text-xs text-zinc-500 uppercase tracking-wider mb-1">Computer</div>
+          <div class="text-lg font-semibold" x-text="sysInfo?.os?.hostname||'—'"></div>
+          <div class="text-xs text-zinc-400" x-text="sysInfo?.os?.platform||''"></div>
+          <div class="text-xs text-zinc-500 mt-2" x-text="`Up ${sysInfo?.os?.uptime_hours||0}h · ${sysInfo?.hardware?.cpu?.logical_cores||0} cores · ${sysInfo?.hardware?.memory?.total_gb||0} GB`"></div>
+        </div>
+        <div class="glass rounded-xl p-4 hov">
+          <div class="text-xs text-zinc-500 uppercase tracking-wider mb-1">Apps detected</div>
+          <div class="text-lg font-semibold" x-text="(sysInfo?.installed_apps||[]).length"></div>
+          <div class="text-xs text-zinc-400">drives: <span x-text="(sysInfo?.drives||[]).length"></span> · gpu: <span x-text="(sysInfo?.gpu||[])[0]?.name||'integrated'"></span></div>
+        </div>
+        <div class="glass rounded-xl p-4 hov">
+          <div class="text-xs text-zinc-500 uppercase tracking-wider mb-1">Memory</div>
+          <div class="text-lg font-semibold" x-text="(graphStats.nodes||0)+' nodes'"></div>
+          <div class="text-xs text-zinc-400" x-text="(graphStats.edges||0)+' relations · '+projects.length+' projects'"></div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-4">
+        <div class="glass rounded-xl p-4">
+          <div class="font-semibold mb-3 flex items-center justify-between">
+            <span>System</span>
+            <button @click="scanPC()" class="text-[11px] text-violet-300 hover:underline">rescan</button>
+          </div>
+          <table class="k-v w-full">
+            <tr><td>OS</td><td x-text="sysInfo?.os?.platform||'—'"></td></tr>
+            <tr><td>User</td><td x-text="sysInfo?.os?.user||'—'"></td></tr>
+            <tr><td>IP</td><td x-text="sysInfo?.network?.primary_ip||'—'"></td></tr>
+            <tr><td>CPU</td><td x-text="sysInfo?.os?.processor||'—'"></td></tr>
+            <tr><td>Memory</td><td x-text="(sysInfo?.hardware?.memory?.total_gb||0)+' GB'"></td></tr>
+            <tr><td>GPU</td><td x-text="(sysInfo?.gpu||[]).map(g=>g.name).join(', ')||'integrated'"></td></tr>
+            <tr><td>Tools</td><td><template x-for="(v,k) in sysInfo?.environment?.tools_present||{}" :key="k"><span x-show="v" class="chip mr-1 mb-1 inline-block" x-text="k"></span></template></td></tr>
+          </table>
+        </div>
+        <div class="glass rounded-xl p-4">
+          <div class="font-semibold mb-3">Recent activity</div>
+          <div class="space-y-1 max-h-72 overflow-y-auto scroll-pretty text-xs font-mono">
+            <template x-for="a in audit.slice().reverse().slice(0,30)" :key="a.timestamp+a.action">
+              <div class="text-zinc-400 truncate">
+                <span class="text-zinc-600" x-text="(a.timestamp||'').slice(11,19)"></span>
+                <span class="text-violet-300 ml-1" x-text="a.action"></span>
+                <span class="ml-1" x-text="(a.details||'').slice(0,60)"></span>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHAT -->
+    <section x-show="tab==='chat'" class="flex-1 flex">
+      <div class="flex-1 flex flex-col">
+        <div class="flex-1 overflow-y-auto p-6 space-y-4 scroll-pretty" id="chatBox">
+          <template x-for="m in messages" :key="m.id">
+            <div :class="m.role==='user'?'ml-auto bg-gradient-to-br from-violet-600 to-blue-600':'mr-auto glass'"
+                 class="bubble max-w-[78%] rounded-2xl px-4 py-2.5 text-sm">
+              <button class="copy-btn" @click="copyToClipboard(m.content)">copy</button>
+              <div class="text-[10px] uppercase opacity-60 mb-0.5" x-text="m.role==='user'?'you':'guide'"></div>
+              <div x-html="render(m.content)" class="prose prose-invert prose-sm max-w-none"></div>
+              <template x-if="m.tools_used?.length">
+                <details class="tool-call mt-2">
+                  <summary class="cursor-pointer text-violet-300">⚡ used <span x-text="m.tools_used.length"></span> tool<span x-show="m.tools_used.length>1">s</span></summary>
+                  <div class="mt-1 space-y-0.5 text-zinc-400">
+                    <template x-for="(t,i) in m.tools_used" :key="i">
+                      <div>· <span class="text-cyan-300" x-text="t"></span></div>
+                    </template>
+                  </div>
+                </details>
+              </template>
+            </div>
+          </template>
+          <div x-show="thinking" class="mr-auto glass rounded-2xl px-4 py-2 text-sm opacity-70 flex items-center gap-2">
+            <span class="bars"><span></span><span></span><span></span><span></span><span></span></span> Guide is thinking…
+          </div>
+        </div>
+        <div class="p-4 border-t glass flex gap-2" style="border-color:var(--line)">
+          <button @click="toggleListening()" :class="listening?'btn-danger':'btn-ghost'" class="btn">
+            <span x-show="!listening">🎙</span>
+            <span x-show="listening" class="bars"><span></span><span></span><span></span><span></span><span></span></span>
+          </button>
+          <input x-model="input" @keydown.enter="send()" placeholder="Ask Guide anything…"
+                 class="flex-1 px-4 py-3 bg-black/40 rounded-xl outline-none border focus:border-violet-500 text-sm" style="border-color:var(--line)" />
+          <button @click="send()" class="btn btn-primary">Send</button>
+        </div>
+      </div>
+      <aside class="w-72 border-l overflow-y-auto p-4 scroll-pretty" style="border-color:var(--line)">
+        <!-- Plan panel: shows the most recent assistant turn's tool calls as steps -->
+        <div x-show="lastPlan().length" class="mb-4">
+          <div class="text-xs uppercase text-zinc-500 mb-2 flex items-center gap-2">
+            <span>Plan</span>
+            <span x-show="thinking" class="chip blue">running</span>
+            <span x-show="!thinking && lastPlan().length" class="chip green">done</span>
+          </div>
+          <div class="glass rounded-xl p-2">
+            <template x-for="(s,i) in lastPlan()" :key="i">
+              <div class="plan-step" :class="(!thinking || i<lastPlan().length-1)?'done':'active'">
+                <span class="step-num" x-text="i+1"></span>
+                <div class="flex-1 min-w-0">
+                  <div class="font-medium text-zinc-200 truncate" x-text="s"></div>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+        <div class="text-xs uppercase text-zinc-500 mb-2">Conversations</div>
+        <button @click="newSession()" class="btn btn-ghost w-full mb-3">+ New</button>
+        <template x-for="s in sessions" :key="s.id">
+          <button @click="loadSession(s.id)" :class="sessionId===s.id?'tab-active':'hover:bg-white/5'"
+                  class="block w-full text-left px-3 py-2 rounded-lg text-sm mb-1 truncate">
+            <span x-text="s.title || s.id"></span>
+          </button>
+        </template>
+      </aside>
+    </section>
+
+    <!-- WORKFLOWS -->
+    <section x-show="tab==='workflows'" class="flex-1 overflow-y-auto p-6 scroll-pretty">
+      <div class="flex items-center gap-3 mb-4">
+        <button @click="recording?stopRec():startRec()" :class="recording?'btn-danger':'btn-primary'" class="btn">
+          <span x-text="recording?'⏹ Stop recording':'⏺ Start recording'"></span>
+        </button>
+        <input x-show="!recording" x-model="recName" placeholder="Workflow name" class="px-3 py-2 bg-black/40 rounded-lg border text-sm" style="border-color:var(--line)" />
+      </div>
+      <div class="grid grid-cols-2 gap-4">
+        <template x-for="w in workflows" :key="w.id">
+          <div class="glass rounded-xl p-4 hov">
+            <div class="flex items-start justify-between">
+              <div><div class="font-medium" x-text="w.name"></div><div class="text-xs text-zinc-500" x-text="w.id"></div></div>
+              <button @click="delWorkflow(w.id)" class="text-zinc-500 hover:text-red-400">×</button>
+            </div>
+            <div class="text-xs text-zinc-400 mt-2">apps: <span x-text="(w.apps_used||[]).join(', ')||'—'"></span></div>
+            <div class="text-xs text-zinc-500">steps: <span x-text="(w.steps||[]).length"></span></div>
+          </div>
+        </template>
+        <div x-show="!workflows.length" class="text-zinc-500 col-span-2 text-center py-12">No workflows yet — say "Hey Guide, start recording".</div>
+      </div>
+    </section>
+
+    <!-- COMPUTER -->
+    <section x-show="tab==='computer'" class="flex-1 overflow-y-auto p-6 scroll-pretty">
+      <div class="flex items-center gap-3 mb-4">
+        <h2 class="text-lg font-semibold">My computer</h2>
+        <button @click="scanPC()" class="btn btn-primary">🔄 Rescan</button>
+        <span x-show="scanning" class="text-xs text-zinc-400 flex items-center gap-2"><span class="bars"><span></span><span></span><span></span></span> scanning…</span>
+      </div>
+      <div x-show="sysInfo" class="grid grid-cols-3 gap-4">
+        <div class="glass rounded-xl p-4 col-span-2">
+          <div class="font-semibold mb-3">Installed apps (<span x-text="(sysInfo?.installed_apps||[]).length"></span>)</div>
+          <input x-model="appFilter" placeholder="filter…" class="w-full px-3 py-2 mb-2 bg-black/40 rounded-lg border text-xs" style="border-color:var(--line)" />
+          <div class="grid grid-cols-3 gap-1 max-h-72 overflow-y-auto scroll-pretty">
+            <template x-for="a in (sysInfo?.installed_apps||[]).filter(x=>!appFilter || x.toLowerCase().includes(appFilter.toLowerCase()))" :key="a">
+              <div class="text-xs px-2 py-1 rounded bg-white/5" x-text="a"></div>
+            </template>
+          </div>
+        </div>
+        <div class="glass rounded-xl p-4">
+          <div class="font-semibold mb-3">Drives</div>
+          <template x-for="d in sysInfo?.drives||[]" :key="d.device">
+            <div class="mb-3">
+              <div class="text-sm flex justify-between"><span x-text="d.device"></span><span class="text-zinc-500" x-text="`${d.free_gb}/${d.total_gb} GB free`"></span></div>
+              <div class="h-2 bg-white/5 rounded-full mt-1 overflow-hidden">
+                <div class="h-full" :style="`width:${d.used_percent}%;background:linear-gradient(90deg,#22d3ee,#7c5cff)`"></div>
+              </div>
+            </div>
+          </template>
+        </div>
+        <div class="glass rounded-xl p-4">
+          <div class="font-semibold mb-2">GPU</div>
+          <template x-for="g in sysInfo?.gpu||[]" :key="g.name">
+            <div class="text-sm"><span x-text="g.name"></span> <span x-show="g.memory_total_mb" class="text-zinc-500" x-text="`(${g.memory_total_mb} MB)`"></span></div>
+          </template>
+          <div x-show="!(sysInfo?.gpu||[]).length" class="text-xs text-zinc-500">No discrete GPU detected.</div>
+        </div>
+        <div class="glass rounded-xl p-4">
+          <div class="font-semibold mb-2">Top processes</div>
+          <template x-for="p in sysInfo?.top_processes||[]" :key="p.pid">
+            <div class="text-xs flex justify-between text-zinc-400"><span x-text="p.name"></span><span x-text="`${(p.memory_percent||0).toFixed(1)}%`"></span></div>
+          </template>
+        </div>
+        <div class="glass rounded-xl p-4">
+          <div class="font-semibold mb-2">Network</div>
+          <table class="k-v w-full text-xs">
+            <tr><td>Hostname</td><td x-text="sysInfo?.network?.hostname"></td></tr>
+            <tr><td>Primary IP</td><td x-text="sysInfo?.network?.primary_ip"></td></tr>
+            <template x-for="(v,k) in sysInfo?.network?.interfaces||{}" :key="k"><tr><td x-text="k"></td><td x-text="v"></td></tr></template>
+          </table>
+        </div>
+      </div>
+      <div x-show="!sysInfo && !scanning" class="text-zinc-500 text-center py-12">Click "Rescan" or say "Hey Guide, scan my computer".</div>
+    </section>
+
+    <!-- FILES / PROJECTS -->
+    <section x-show="tab==='files'" class="flex-1 overflow-y-auto p-6 scroll-pretty">
+      <h2 class="text-lg font-semibold mb-4">Project memory</h2>
+      <div class="glass rounded-xl p-4 mb-4">
+        <div class="text-sm font-semibold mb-2">Index a folder</div>
+        <div class="grid grid-cols-3 gap-2">
+          <input x-model="indexForm.root" placeholder="C:\Users\you\projects\my-app" class="col-span-2 px-3 py-2 bg-black/40 rounded-lg border text-sm" style="border-color:var(--line)" />
+          <input x-model="indexForm.project" placeholder="project name (optional)" class="px-3 py-2 bg-black/40 rounded-lg border text-sm" style="border-color:var(--line)" />
+        </div>
+        <button @click="indexFolder()" class="btn btn-primary mt-2">Index folder</button>
+        <p class="text-xs text-zinc-500 mt-2">Files are read locally and embedded into vector memory so I can recall them later.</p>
+      </div>
+      <div class="grid grid-cols-2 gap-4">
+        <template x-for="p in projects" :key="p.id">
+          <div class="glass rounded-xl p-4 hov">
+            <div class="font-semibold" x-text="p.label"></div>
+            <div class="text-xs text-zinc-500 font-mono" x-text="p.attrs?.root||''"></div>
+          </div>
+        </template>
+        <div x-show="!projects.length" class="text-zinc-500 col-span-2 text-center py-8">No projects indexed yet.</div>
+      </div>
+    </section>
+
+    <!-- GRAPH -->
+    <section x-show="tab==='graph'" class="flex-1 flex flex-col">
+      <div class="p-4 border-b flex gap-2 items-center" style="border-color:var(--line)">
+        <button @click="loadGraph()" class="btn btn-ghost text-xs">Refresh</button>
+        <span class="text-xs text-zinc-400">Nodes: <span x-text="graphStats.nodes||0"></span> · Edges: <span x-text="graphStats.edges||0"></span></span>
+      </div>
+      <div id="graph" class="flex-1"></div>
+    </section>
+
+    <!-- TERMINAL -->
+    <section x-show="tab==='terminal'" class="flex-1 flex flex-col">
+      <div class="p-4 border-b" style="border-color:var(--line)">
+        <div class="flex items-center gap-2 mb-3">
+          <span class="text-sm font-semibold">Terminal</span>
+          <span x-show="mode.terminal_active" class="chip green">active</span>
+          <button @click="toggleTerminal()" class="btn btn-ghost text-xs ml-auto" x-text="mode.terminal_active?'Deactivate':'Activate'"></button>
+        </div>
+        <div class="flex gap-2">
+          <input x-model="termCmd" @keydown.enter="proposeCmd()" placeholder="Type a command (proposed first)…"
+                 class="flex-1 px-3 py-2 bg-black/40 rounded-lg border font-mono text-sm" style="border-color:var(--line)" />
+          <button @click="proposeCmd()" class="btn btn-primary">Propose</button>
+        </div>
+        <div x-show="termProposal" class="mt-3 p-3 rounded-xl glass">
+          <div class="text-sm">Category: <span class="font-mono" :class="{'text-emerald-400':termProposal?.category==='safe','text-orange-400':termProposal?.category==='review','text-red-400':termProposal?.category==='dangerous'}" x-text="termProposal?.category"></span></div>
+          <div class="font-mono text-xs mt-1" x-text="termProposal?.command"></div>
+          <button x-show="!termProposal?.blocked" @click="runCmd(true)" class="btn btn-primary mt-2 text-xs">Approve & run</button>
+          <span x-show="termProposal?.blocked" class="text-red-400 text-sm">⛔ Dangerous — blocked.</span>
+        </div>
+      </div>
+      <div class="flex-1 overflow-y-auto p-4 scroll-pretty space-y-2">
+        <template x-for="r in termHistory" :key="r.id">
+          <div class="glass rounded-lg p-2 text-xs">
+            <div class="font-mono" :class="r.success?'text-emerald-400':'text-red-400'" x-text="(r.success?'✓ ':'✗ ')+r.command"></div>
+            <div x-show="r.stdout_summary" class="font-mono text-zinc-400 whitespace-pre-wrap" x-text="(r.stdout_summary||'').slice(0,400)"></div>
+            <div x-show="r.stderr_summary" class="font-mono text-red-400 whitespace-pre-wrap" x-text="(r.stderr_summary||'').slice(0,400)"></div>
+          </div>
+        </template>
+      </div>
+    </section>
+
+    <!-- BROWSER -->
+    <section x-show="tab==='browser'" class="flex-1 overflow-y-auto p-6 scroll-pretty">
+      <h2 class="text-lg font-semibold mb-3">Browser agent</h2>
+      <div class="text-xs text-zinc-400 mb-3">Mode: <span class="chip" :class="mode.mode==='head'?'blue':'green'" x-text="mode.mode==='head'?'animated (visible)':'headless'"></span></div>
+      <div class="flex gap-2 mb-4">
+        <input x-model="browserUrl" placeholder="https://example.com" class="flex-1 px-3 py-2 bg-black/40 rounded-lg border text-sm" style="border-color:var(--line)" />
+        <button @click="browseTo()" class="btn btn-primary">Navigate</button>
+        <button @click="browseInspect()" class="btn btn-ghost">Inspect</button>
+        <button @click="browseClose()" class="btn btn-ghost">Close</button>
+      </div>
+      <div x-show="browserResult" class="glass rounded-xl p-3 text-sm"><pre class="text-xs" x-text="JSON.stringify(browserResult, null, 2)"></pre></div>
+    </section>
+
+    <!-- PHONE -->
+    <section x-show="tab==='phone'" class="flex-1 overflow-y-auto p-6 scroll-pretty">
+      <h2 class="text-lg font-semibold mb-3">Phone bridge</h2>
+      <div class="grid grid-cols-2 gap-6">
+        <div class="glass rounded-xl p-4 text-center">
+          <img :src="phoneInfo.qr" x-show="phoneInfo.qr" class="mx-auto mb-3 max-w-[260px] bg-white rounded p-2" />
+          <div class="text-xs font-mono text-zinc-400 break-all" x-text="phoneInfo.url"></div>
+          <button @click="loadPhone()" class="btn btn-ghost mt-3 text-xs">New QR</button>
+        </div>
+        <div>
+          <div class="text-sm font-semibold mb-2">Connected devices</div>
+          <template x-for="d in phoneDevices" :key="d.device_id"><div class="glass rounded-lg p-2 mb-2 text-sm">📱 <span x-text="d.device_id"></span></div></template>
+          <div x-show="!phoneDevices.length" class="text-xs text-zinc-500">No phones connected.</div>
+          <div class="text-sm font-semibold mt-4 mb-2">Recent uploads</div>
+          <template x-for="f in uploads" :key="f.name"><div class="glass rounded-lg p-2 mb-1 text-xs flex items-center gap-2"><span class="flex-1 truncate" x-text="f.name"></span><a :href="`/api/files/download/${encodeURIComponent(f.name)}`" class="text-violet-400">↓</a></div></template>
+        </div>
+      </div>
+    </section>
+
+    <!-- DEVICES -->
+    <section x-show="tab==='devices'" class="flex-1 overflow-y-auto p-6 scroll-pretty">
+      <div class="flex items-center gap-3 mb-4">
+        <h2 class="text-lg font-semibold">Universal device bridge</h2>
+        <button @click="discoverDevices()" class="btn btn-primary text-xs">Discover (mDNS)</button>
+      </div>
+      <div class="grid grid-cols-2 gap-4">
+        <div class="glass rounded-xl p-4">
+          <div class="font-semibold mb-2">Discovered</div>
+          <template x-for="d in discoveredDevices" :key="d.name+d.port"><div class="text-xs glass rounded-lg p-2 mb-1"><div class="font-mono" x-text="d.name"></div><div class="text-zinc-400" x-text="(d.addresses||[]).join(', ')+':'+d.port"></div></div></template>
+          <div x-show="!discoveredDevices.length" class="text-xs text-zinc-500">No devices yet.</div>
+        </div>
+        <div class="glass rounded-xl p-4">
+          <div class="font-semibold mb-2">Trusted devices</div>
+          <template x-for="d in trustedDevices" :key="d.device_id"><div class="glass rounded-lg p-2 mb-1 text-xs flex items-center gap-2"><span class="flex-1"><span class="font-medium" x-text="d.name"></span> · <span class="text-zinc-500" x-text="d.type"></span></span><button @click="revokeDevice(d.device_id)" class="text-red-400">revoke</button></div></template>
+        </div>
+      </div>
+
+      <!-- LAN peer-to-peer Guides -->
+      <div class="mt-6">
+        <div class="flex items-center gap-3 mb-3">
+          <h3 class="text-base font-semibold">Other Guide instances on this network</h3>
+          <button @click="discoverPeers()" class="btn btn-primary text-xs">Discover Guides</button>
+          <span class="text-xs text-zinc-500">my id: <span class="font-mono" x-text="(self_peer.id||'').slice(-12)"></span></span>
+        </div>
+        <div class="grid grid-cols-3 gap-4">
+          <div class="glass rounded-xl p-4">
+            <div class="font-semibold mb-2">Discovered Guides</div>
+            <template x-for="p in discoveredPeers" :key="p.id">
+              <div class="text-xs glass rounded-lg p-2 mb-2">
+                <div class="font-mono mb-1" x-text="p.host+' · '+p.id.slice(-10)"></div>
+                <div class="text-zinc-400 mb-2" x-text="p.address+':'+p.port"></div>
+                <button @click="initiatePair(p.address, p.port)" class="btn btn-primary text-xs">Pair</button>
+              </div>
+            </template>
+            <div x-show="!discoveredPeers.length" class="text-xs text-zinc-500">No Guides found yet.</div>
+          </div>
+          <div class="glass rounded-xl p-4">
+            <div class="font-semibold mb-2">Pair manually</div>
+            <input class="input mb-2" placeholder="host or IP" x-model="pairForm.host">
+            <input class="input mb-2" placeholder="port (default 8000)" x-model="pairForm.port" type="number">
+            <button @click="initiatePair(pairForm.host, parseInt(pairForm.port||8000))" class="btn btn-primary text-xs w-full">Send pair offer</button>
+            <div x-show="pendingOffer" class="mt-3 text-xs">
+              <div class="text-zinc-400">Code shown on remote:</div>
+              <div class="text-2xl font-mono font-bold text-violet-300" x-text="pendingOffer?.code"></div>
+              <div class="text-[10px] text-zinc-500 mt-1">Confirm on the other machine, then click below.</div>
+              <button @click="acceptOutgoing()" class="btn btn-primary text-xs mt-2">I confirmed it · trust this peer</button>
+            </div>
+          </div>
+          <div class="glass rounded-xl p-4">
+            <div class="font-semibold mb-2">Incoming offers</div>
+            <template x-for="o in incomingOffers" :key="o.peer_id">
+              <div class="text-xs glass rounded-lg p-2 mb-2">
+                <div class="font-mono mb-1" x-text="o.host+':'+o.port"></div>
+                <div class="text-zinc-500 mb-1">id: <span class="font-mono" x-text="o.peer_id.slice(-12)"></span></div>
+                <div class="text-2xl font-mono font-bold text-violet-300" x-text="o.code"></div>
+                <button @click="acceptIncoming(o)" class="btn btn-primary text-xs mt-2">Trust</button>
+              </div>
+            </template>
+            <div x-show="!incomingOffers.length" class="text-xs text-zinc-500">None.</div>
+          </div>
+        </div>
+
+        <div class="mt-6 glass rounded-xl p-4">
+          <div class="font-semibold mb-3">Paired Guides (trusted peers)</div>
+          <template x-for="p in pairedPeers" :key="p.peer_id">
+            <div class="glass rounded-lg p-3 mb-2">
+              <div class="flex items-center gap-3 mb-2">
+                <span class="font-mono text-xs" x-text="p.host+':'+p.port"></span>
+                <span class="text-[10px] text-zinc-500" x-text="p.peer_id.slice(-12)"></span>
+                <span class="ml-auto"></span>
+                <button @click="revokePeer(p.peer_id)" class="text-red-400 text-xs">revoke</button>
+              </div>
+              <div class="flex gap-2 mb-2">
+                <input class="input flex-1 text-xs" placeholder="ask the remote Guide…" x-model="p._chat">
+                <button @click="peerChat(p)" class="btn btn-primary text-xs">Send chat</button>
+                <button @click="peerScan(p)" class="btn btn-ghost text-xs">Scan PC</button>
+                <button @click="openRemote(p)" class="btn btn-ghost text-xs">🖥 Remote</button>
+              </div>
+              <div class="flex gap-2">
+                <input class="input flex-1 text-xs font-mono" placeholder="run a terminal command on the remote…" x-model="p._term">
+                <button @click="peerTerm(p)" class="btn btn-ghost text-xs">Run remote</button>
+              </div>
+              <div x-show="p._reply" class="mt-2 text-xs text-zinc-300 whitespace-pre-wrap" x-text="p._reply"></div>
+            </div>
+          </template>
+          <div x-show="!pairedPeers.length" class="text-xs text-zinc-500">No paired Guides yet. Discover or pair manually above.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- NETWORK -->
+    <section x-show="tab==='network'" class="flex-1 overflow-y-auto p-6 scroll-pretty">
+      <div class="flex items-baseline justify-between mb-3">
+        <div>
+          <h2 class="text-lg font-semibold">Network · everything on your Wi-Fi</h2>
+          <p class="text-xs text-zinc-500">
+            Subnet <span class="font-mono text-zinc-300" x-text="netScan?.subnet||'—'"></span>
+            · scanned <span class="text-zinc-300" x-text="netScan?.scanned||0"></span>
+            · found <span class="text-violet-300 font-semibold" x-text="netScan?.found||0"></span>
+            <span x-show="netScan?.elapsed">in <span x-text="netScan.elapsed"></span>s</span>
+          </p>
+        </div>
+        <div class="flex gap-2">
+          <input x-model="netFilter" placeholder="filter ip / host / vendor"
+                 class="px-3 py-1.5 bg-black/40 rounded-lg border text-xs" style="border-color:var(--line)" />
+          <button @click="scanLan(12)" :disabled="netLoading" class="btn btn-primary text-xs">
+            <span x-show="!netLoading">↻ Rescan</span>
+            <span x-show="netLoading">scanning…</span>
+          </button>
+          <button @click="scanBluetooth()" :disabled="btLoading" class="btn btn-ghost text-xs">
+            <span x-show="!btLoading">📶 Bluetooth</span>
+            <span x-show="btLoading">scanning…</span>
+          </button>
+        </div>
+      </div>
+
+      <p class="text-[11px] text-zinc-500 mb-3">
+        ⚠ Connect only works through legitimate paths: pair another Guide, open a device's web portal so the agent can drive it, run an SSH command with credentials you supply, or use an exposed Ollama backend. Guide cannot silently take over a device that has no agent installed.
+      </p>
+
+      <!-- Wi-Fi devices -->
+      <div class="space-y-2 mb-6">
+        <template x-for="d in netFiltered()" :key="d.ip">
+          <div class="glass rounded-xl p-3" :class="d.is_self?'border-violet-500/40':''">
+            <div class="flex items-center gap-3">
+              <span class="text-xl" x-text="kindIcon(d.kind)"></span>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="font-mono text-sm font-semibold" x-text="d.ip"></span>
+                  <span x-show="d.is_self" class="chip violet">this PC</span>
+                  <span class="chip" x-text="d.kind.replace(/_/g,' ')"></span>
+                  <span x-show="d.vendor" class="chip blue" x-text="d.vendor"></span>
+                </div>
+                <div class="text-xs text-zinc-400 mt-0.5">
+                  <span x-show="d.hostname" x-text="d.hostname"></span>
+                  <span x-show="d.mac" class="ml-2 font-mono opacity-60" x-text="d.mac"></span>
+                </div>
+                <div class="flex gap-1 mt-1 flex-wrap" x-show="d.port_names?.length">
+                  <template x-for="(pn,i) in d.port_names" :key="i">
+                    <span class="chip" x-text="pn+':'+d.open_ports[i]"></span>
+                  </template>
+                </div>
+              </div>
+              <div class="flex flex-col gap-1 items-end" x-show="!d.is_self">
+                <template x-for="p in d.connect_paths" :key="p.path+p.url">
+                  <button @click="connectDevice(d,p)"
+                          :class="p.path==='none'?'btn-ghost opacity-50 cursor-not-allowed':(p.agent_can_run_tasks?'btn-primary':'btn-ghost')"
+                          class="btn text-[11px] whitespace-nowrap"
+                          :disabled="p.path==='none'"
+                          :title="p.note||''">
+                    <span x-text="p.label"></span>
+                  </button>
+                </template>
+              </div>
+            </div>
+          </div>
+        </template>
+        <div x-show="netScan && !netFiltered().length" class="text-xs text-zinc-500 italic">
+          No devices match. Try Rescan.
+        </div>
+        <div x-show="!netScan && !netLoading" class="text-xs text-zinc-500 italic">
+          Click Rescan to discover devices on your Wi-Fi.
+        </div>
+      </div>
+
+      <!-- Bluetooth -->
+      <div x-show="btScan">
+        <h3 class="text-sm font-semibold mb-2">Bluetooth (BLE) <span class="chip" x-text="btScan?.count||0"></span></h3>
+        <div x-show="btScan && !btScan.available" class="glass rounded-xl p-3 text-xs text-zinc-400">
+          Bluetooth scanning unavailable: <span x-text="btScan?.error"></span>.
+          Install <span class="font-mono">bleak</span> in the venv to enable.
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <template x-for="b in btScan?.devices||[]" :key="b.address">
+            <div class="glass rounded-lg p-2 text-xs">
+              <div class="font-medium" x-text="b.name||'(unnamed)'"></div>
+              <div class="font-mono text-zinc-500 mt-1" x-text="b.address"></div>
+              <div class="text-zinc-500" x-show="b.rssi!==null">rssi <span x-text="b.rssi"></span> dBm</div>
+            </div>
+          </template>
+        </div>
+        <p class="text-[11px] text-zinc-500 mt-2">
+          BLE scanning is read-only. Pairing and driving Bluetooth devices is not supported here — pair via OS settings, then control via the device's HTTP API or Guide peer.
+        </p>
+      </div>
+
+      <!-- SSH modal -->
+      <div x-show="sshShow" class="voice-overlay" style="z-index:55" @click.self="sshShow=false">
+        <div class="voice-card glass" style="max-width:520px">
+          <h3 class="text-lg font-semibold mb-2">SSH to <span class="font-mono text-violet-300" x-text="sshForm.ip"></span></h3>
+          <p class="text-xs text-zinc-500 mb-3">Credentials are not saved. One command per call.</p>
+          <input class="input mb-2" placeholder="username" x-model="sshForm.username">
+          <input class="input mb-2" placeholder="password" type="password" x-model="sshForm.password">
+          <input class="input mb-3" placeholder="command (e.g. uname -a)" x-model="sshForm.command">
+          <div class="flex gap-2">
+            <button @click="sshRun()" class="btn btn-primary text-xs flex-1">Run</button>
+            <button @click="sshShow=false" class="btn btn-ghost text-xs">Cancel</button>
+          </div>
+          <div x-show="sshResult" class="mt-3 text-xs">
+            <div x-show="sshResult?.running" class="text-zinc-400">running…</div>
+            <pre x-show="sshResult?.stdout" class="bg-black/40 rounded p-2 mt-1 max-h-60 overflow-y-auto" x-text="sshResult?.stdout"></pre>
+            <div x-show="sshResult?.error" class="text-red-400" x-text="sshResult?.error"></div>
+            <div x-show="sshResult?.exit_code!==undefined" class="text-zinc-500 mt-1">exit <span x-text="sshResult?.exit_code"></span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SELF -->
+    <section x-show="tab==='self'" class="flex-1 overflow-y-auto p-6 scroll-pretty">
+      <div class="flex items-baseline justify-between mb-4">
+        <div>
+          <h2 class="text-lg font-semibold">Evolve · self-improvement</h2>
+          <p class="text-xs text-zinc-500">Guide can fix and extend its own code. Every change is backed up and logged.</p>
+        </div>
+        <div class="flex gap-2">
+          <span class="chip green" x-text="(improvements.filter(i=>i.status==='auto_applied').length)+' auto'"></span>
+          <span class="chip orange" x-text="(improvements.filter(i=>i.status==='pending').length)+' pending'"></span>
+          <span class="chip" x-text="(improvements.filter(i=>i.status==='applied').length)+' approved'"></span>
+        </div>
+      </div>
+
+      <div class="glass rounded-xl p-4 mb-5">
+        <div class="text-xs text-zinc-400 mb-2">Request a change. Pick <b>Propose</b> for a manual review queue, or <b>Auto-fix</b> to let Guide apply it immediately (backup + audit always).</div>
+        <select x-model="impFile" class="w-full mb-2 px-3 py-2 bg-black/40 rounded-lg border text-sm" style="border-color:var(--line)">
+          <option value="">— choose file —</option>
+          <template x-for="f in sourceFiles" :key="f"><option :value="f" x-text="f"></option></template>
+        </select>
+        <textarea x-model="impIssue" rows="3" placeholder="Describe the issue or improvement…" class="w-full px-3 py-2 bg-black/40 rounded-lg border text-sm" style="border-color:var(--line)"></textarea>
+        <div class="flex gap-2 mt-2">
+          <button @click="proposeImp()" class="btn btn-ghost text-xs">📝 Propose (review queue)</button>
+          <button @click="autoImp()" class="btn btn-primary text-xs">⚡ Auto-fix now</button>
+          <button @click="loadImprovements()" class="btn btn-ghost text-xs ml-auto">↻ refresh</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-4">
+        <!-- Pending column -->
+        <div>
+          <div class="text-xs uppercase text-zinc-500 mb-2 flex items-center gap-2">
+            <span>Pending review</span>
+            <span class="chip orange" x-text="improvements.filter(i=>i.status==='pending').length"></span>
+          </div>
+          <div class="space-y-2">
+            <template x-for="i in improvements.filter(x=>x.status==='pending')" :key="i.id">
+              <div class="glass rounded-xl p-3 text-sm">
+                <div class="flex items-center gap-2">
+                  <span class="chip orange">pending</span>
+                  <span class="font-medium truncate" x-text="i.file_path"></span>
+                  <span class="text-zinc-500 text-[10px] ml-auto" x-text="new Date(i.ts*1000).toLocaleString()"></span>
+                </div>
+                <div class="text-xs text-zinc-400 mt-1" x-text="i.issue"></div>
+                <details class="mt-2"><summary class="text-xs text-violet-400 cursor-pointer">View patch</summary><pre class="text-[11px] mt-2 p-2 bg-black/40 rounded overflow-x-auto" x-text="(i.proposed_patch||'').slice(0,2000)"></pre></details>
+                <div class="flex gap-2 mt-2">
+                  <button @click="approveImp(i.id)" class="btn btn-primary text-xs">Approve</button>
+                  <button @click="rejectImp(i.id)" class="btn btn-danger text-xs">Reject</button>
+                </div>
+              </div>
+            </template>
+            <div x-show="!improvements.filter(x=>x.status==='pending').length" class="text-xs text-zinc-500 italic">Nothing pending.</div>
+          </div>
+        </div>
+
+        <!-- History column -->
+        <div>
+          <div class="text-xs uppercase text-zinc-500 mb-2 flex items-center gap-2">
+            <span>History</span>
+            <span class="chip" x-text="improvements.filter(i=>i.status!=='pending').length"></span>
+          </div>
+          <div class="space-y-2">
+            <template x-for="i in improvements.filter(x=>x.status!=='pending')" :key="i.id">
+              <div class="glass rounded-xl p-3 text-sm">
+                <div class="flex items-center gap-2">
+                  <span class="chip" :class="i.status==='auto_applied'?'violet':(i.status==='applied'?'green':(i.status==='rejected'?'red':(i.status==='rolled_back'?'orange':'')))" x-text="i.status"></span>
+                  <span class="font-medium truncate" x-text="i.file_path"></span>
+                  <span class="text-zinc-500 text-[10px] ml-auto" x-text="new Date(i.ts*1000).toLocaleString()"></span>
+                </div>
+                <div class="text-xs text-zinc-400 mt-1" x-text="i.issue"></div>
+                <details class="mt-2"><summary class="text-xs text-violet-400 cursor-pointer">View patch</summary><pre class="text-[11px] mt-2 p-2 bg-black/40 rounded overflow-x-auto" x-text="(i.proposed_patch||'').slice(0,2000)"></pre></details>
+                <div class="flex gap-2 mt-2" x-show="i.status==='applied' || i.status==='auto_applied'">
+                  <button @click="rollbackImp(i.id)" class="btn btn-ghost text-xs">↶ Rollback</button>
+                </div>
+              </div>
+            </template>
+            <div x-show="!improvements.filter(x=>x.status!=='pending').length" class="text-xs text-zinc-500 italic">No history yet.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section x-show="tab==='settings'" class="flex-1 overflow-y-auto p-6 scroll-pretty">
+      <h2 class="text-lg font-semibold mb-3">Settings</h2>
+
+      <div class="glass rounded-xl p-4 mb-4">
+        <div class="text-sm font-semibold mb-2">Operating mode</div>
+        <div class="grid grid-cols-2 gap-3">
+          <button @click="chooseMode('head')" :class="mode.mode==='head'?'border-violet-500':''" class="glass hov p-4 rounded-xl text-left border">
+            <div class="text-xl mb-1">🪟</div><div class="font-semibold text-sm">Head mode</div>
+            <div class="text-[11px] text-zinc-400">Browser & desktop visible. Animated automation.</div>
+          </button>
+          <button @click="chooseMode('headless')" :class="mode.mode==='headless'?'border-violet-500':''" class="glass hov p-4 rounded-xl text-left border">
+            <div class="text-xl mb-1">⌨️</div><div class="font-semibold text-sm">Headless mode</div>
+            <div class="text-[11px] text-zinc-400">Quiet background. Terminal-first.</div>
+          </button>
+        </div>
+      </div>
+
+      <div class="glass rounded-xl p-4 mb-4">
+        <div class="text-sm font-semibold mb-2">Remote control (incoming)</div>
+        <p class="text-[11px] text-zinc-500 mb-2">Allow trusted Guide peers to capture this screen and send mouse/keyboard input. Disabled by default.</p>
+        <label class="flex items-center gap-2 text-sm">
+          <input type="checkbox" :checked="mode.remote_control_allowed"
+                 @change="toggleRemoteControl($event.target.checked)">
+          Allow paired peers to remote-control this PC
+        </label>
+        <p class="text-[10px] text-zinc-500 mt-2" x-show="mode.remote_control_allowed">
+          ⚠ Active. Every screenshot and click is audit-logged. Revoke peers in the Devices tab to stop access.
+        </p>
+      </div>
+
+      <div class="glass rounded-xl p-4 mb-4">
+        <div class="text-sm font-semibold mb-2">Voice</div>
+        <div class="text-xs text-zinc-400 mb-2">Wake phrases: <span class="font-mono text-violet-300" x-text="(state.wake_phrases||['hey guide','guide']).join(' · ')"></span></div>
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox" x-model="wakeEnabled" @change="onWakeToggle()"> Continuous wake-word listening</label>
+        <label class="flex items-center gap-2 text-sm mt-2"><input type="checkbox" x-model="autoSpeak"> Speak replies aloud</label>
+      </div>
+
+      <div class="glass rounded-xl p-4 mb-4">
+        <div class="text-sm font-semibold mb-2">Startup</div>
+        <button @click="enableStartup()" class="btn btn-primary text-xs">Start on boot</button>
+        <button @click="disableStartup()" class="btn btn-ghost text-xs ml-2">Disable</button>
+      </div>
+
+      <div class="glass rounded-xl p-4 mb-4">
+        <div class="text-sm font-semibold mb-2">Permissions</div>
+        <table class="text-sm w-full">
+          <tbody>
+            <template x-for="(p, name) in permissions" :key="name">
+              <tr class="border-t" style="border-color:var(--line)">
+                <td class="py-2 font-mono text-xs" x-text="name"></td>
+                <td class="text-xs"><span class="chip" :class="p.enabled?'green':''" x-text="p.enabled?'enabled':'disabled'"></span></td>
+                <td class="text-right">
+                  <button x-show="!p.enabled" @click="grantPerm(name)" class="btn btn-primary text-xs">Grant</button>
+                  <button x-show="p.enabled" @click="revokePerm(name)" class="btn btn-danger text-xs">Revoke</button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="glass rounded-xl p-4">
+        <div class="text-sm font-semibold mb-2">Audit log</div>
+        <div class="space-y-1 max-h-72 overflow-y-auto scroll-pretty text-xs font-mono">
+          <template x-for="a in audit.slice().reverse()" :key="a.timestamp+a.action"><div class="text-zinc-400"><span class="text-zinc-600" x-text="(a.timestamp||'').slice(11,19)"></span> · <span class="text-violet-300" x-text="a.action"></span> · <span x-text="(a.details||'').slice(0,100)"></span></div></template>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- REMOTE DESKTOP MODAL (paired Guide peer) -->
+  <div x-show="remoteShow" class="voice-overlay" style="z-index:60" @click.self="closeRemote()">
+    <div class="voice-card glass" style="max-width:1100px; width:95vw; padding:14px">
+      <div class="flex items-center gap-2 mb-2">
+        <h3 class="text-base font-semibold">🖥 Remote Desktop</h3>
+        <span class="font-mono text-xs text-zinc-400" x-text="remotePeer?.host+':'+remotePeer?.port"></span>
+        <span class="chip violet" x-show="remoteFps" x-text="remoteFps+' fps'"></span>
+        <span class="chip" x-show="remoteShot?.monitors>1">monitor <span x-text="remoteMonitor"></span> / <span x-text="remoteShot?.monitors"></span></span>
+        <button @click="remoteMonitor=(remoteMonitor%(remoteShot?.monitors||1))+1" class="btn btn-ghost text-[11px]" x-show="remoteShot?.monitors>1">switch</button>
+        <span class="ml-auto"></span>
+        <label class="text-[11px] text-zinc-400 mr-1">
+          <input type="checkbox" x-model="remoteSendInput"> send input
+        </label>
+        <button @click="closeRemote()" class="btn btn-ghost text-xs">close</button>
+      </div>
+      <div x-show="remoteError" class="text-red-400 text-xs mb-2" x-text="remoteError"></div>
+      <div class="bg-black/60 rounded-lg overflow-hidden" style="max-height:75vh">
+        <img x-show="remoteShot?.b64" :src="'data:'+remoteShot?.mime+';base64,'+remoteShot?.b64"
+             @click="remoteClick($event)"
+             @contextmenu.prevent="remoteClick($event,'right')"
+             @dblclick="remoteClick($event,'left',true)"
+             style="display:block; max-width:100%; cursor: crosshair; user-select:none">
+        <div x-show="!remoteShot?.b64" class="p-12 text-center text-xs text-zinc-500">
+          <span x-show="!remoteError">connecting…</span>
+          <span x-show="remoteError">no signal</span>
+        </div>
+      </div>
+      <div class="flex gap-2 mt-2">
+        <input class="input flex-1 text-xs" placeholder="type text + Enter to send"
+               x-model="remoteText"
+               @keydown.enter.prevent="remoteType()">
+        <button @click="remoteKey('enter')" class="btn btn-ghost text-xs">⏎ Enter</button>
+        <button @click="remoteKey('escape')" class="btn btn-ghost text-xs">Esc</button>
+        <button @click="remoteHotkey(['ctrl','c'])" class="btn btn-ghost text-xs">Ctrl+C</button>
+        <button @click="remoteHotkey(['ctrl','v'])" class="btn btn-ghost text-xs">Ctrl+V</button>
+        <button @click="remoteHotkey(['win','d'])" class="btn btn-ghost text-xs">Show Desktop</button>
+      </div>
+      <p class="text-[10px] text-zinc-500 mt-1">
+        ⚠ The remote must enable "Remote Control" in its Guide Settings. Every screenshot and click is audit-logged on the remote.
+      </p>
+    </div>
+  </div>
+
+</div>
+
+<script src="/static/app.js"></script>
+</body></html>
