@@ -6,6 +6,9 @@ function guide() {
     tabs: [
       { id: 'home', label: 'Home', icon: '🏠' },
       { id: 'chat', label: 'Chat', icon: '💬' },
+      { id: 'agents', label: 'Agents', icon: '🤖' },
+      { id: 'tasks', label: 'Tasks', icon: '📋' },
+      { id: 'earnings', label: 'Earnings', icon: '💰' },
       { id: 'computer', label: 'Computer', icon: '🖥' },
       { id: 'files', label: 'Projects', icon: '📂' },
       { id: 'workflows', label: 'Workflows', icon: '🎬' },
@@ -77,6 +80,26 @@ function guide() {
     // perms / audit
     permissions: {}, audit: [],
 
+    // agents marketplace (U-1)
+    agents: [], agentQ: '', agentCategory: '',
+    agentCategories: ['', 'dev', 'writing', 'security', 'data', 'ops'],
+
+    // tasks (U-2, U-3, U-4)
+    tasks: [], taskModal: false,
+    taskForm: { agent_id: '', agent_name: '', prompt: '', artifact_type: 'TEXT' },
+    taskAgentQ: '', taskAgentResults: [],
+    activeTask: null,
+
+    // rating modal (U-5)
+    ratingModal: false, ratingAgent: null,
+    ratingForm: { stars: 5, comment: '' },
+
+    // earnings (U-6)
+    earnings: [], payouts: [],
+
+    // worker doctor (U-7)
+    doctorData: null, doctorLoading: false,
+
     ws: null,
 
     // ---------- computed-ish ----------
@@ -92,6 +115,7 @@ function guide() {
         this.loadSessions(), this.loadWorkflows(), this.loadPhone(),
         this.loadPermissions(), this.loadAudit(), this.loadSourceFiles(),
         this.loadSysInfo(), this.loadProjects(), this.loadPeers(),
+        this.loadAgents(), this.loadTasks(),
       ]);
       this.newSession();
       this.connectWS();
@@ -141,6 +165,10 @@ function guide() {
       if (id === 'self') this.loadImprovements();
       if (id === 'network' && !this.netScan) this.scanLan();
       if (id === 'computer' && !this.sysInfo) this.scanPC();
+      if (id === 'agents') this.loadAgents();
+      if (id === 'tasks') this.loadTasks();
+      if (id === 'earnings') { this.loadEarnings(); this.loadPayouts(); }
+      if (id === 'settings') this.loadDoctor();
     },
 
     // ---------- core loads ----------
@@ -511,6 +539,26 @@ function guide() {
         if (m.type === 'mode_changed') this.loadMode();
         if (m.type === 'system_scanned') this.loadSysInfo();
         if (m.type === 'file_received') this.loadPhone();
+        if (m.type === 'task_progress' || m.type === 'task_done') {
+          // update the task in the list
+          const idx = this.tasks.findIndex(t => t.id === m.task_id);
+          if (idx !== -1) {
+            if (m.type === 'task_progress') {
+              this.tasks[idx] = { ...this.tasks[idx], progress: m.progress, status_msg: m.status_msg };
+            } else {
+              this.tasks[idx] = { ...this.tasks[idx], status: 'done' };
+              this.loadTasks(); // reload to get artifact
+            }
+          }
+          if (this.activeTask && this.activeTask.id === m.task_id) {
+            if (m.type === 'task_progress') {
+              this.activeTask = { ...this.activeTask, progress: m.progress, status_msg: m.status_msg };
+            } else {
+              // fetch full task with artifact
+              this.api('/api/tasks/' + m.task_id).then(t => { this.activeTask = t; }).catch(() => {});
+            }
+          }
+        }
         if (m.type === 'peer_offer') {
           if (!this.incomingOffers.find(o => o.peer_id === m.peer_id)) {
             this.incomingOffers.push({ peer_id: m.peer_id, host: m.host, port: m.port, code: m.code });
@@ -684,5 +732,130 @@ function guide() {
     remoteHotkey(keys) { this._remoteSend({ op: 'hotkey', keys }); },
 
     toast(msg) { console.log('[guide]', msg); },
+
+    // ---------- agents marketplace (U-1) ----------
+    async loadAgents() {
+      try {
+        const params = new URLSearchParams();
+        if (this.agentQ) params.set('q', this.agentQ);
+        if (this.agentCategory) params.set('category', this.agentCategory);
+        this.agents = await this.api('/api/agents?' + params.toString());
+      } catch {}
+    },
+    filterAgents() { this.loadAgents(); },
+
+    // ---------- tasks (U-2, U-3, U-4) ----------
+    async loadTasks() {
+      try { this.tasks = await this.api('/api/tasks'); } catch {}
+    },
+    openTaskModal() {
+      this.taskForm = { agent_id: '', agent_name: '', prompt: '', artifact_type: 'TEXT' };
+      this.taskAgentQ = ''; this.taskAgentResults = [];
+      this.taskModal = true;
+    },
+    async searchTaskAgents() {
+      if (!this.taskAgentQ) { this.taskAgentResults = []; return; }
+      try {
+        this.taskAgentResults = await this.api('/api/agents?q=' + encodeURIComponent(this.taskAgentQ));
+      } catch {}
+    },
+    pickTaskAgent(a) {
+      this.taskForm.agent_id = a.id;
+      this.taskForm.agent_name = a.name;
+      this.taskAgentQ = a.name;
+      this.taskAgentResults = [];
+    },
+    async submitTask() {
+      if (!this.taskForm.agent_id) return alert('Pick an agent first.');
+      if (!this.taskForm.prompt.trim()) return alert('Enter a prompt.');
+      try {
+        const t = await this.api('/api/tasks', {
+          method: 'POST',
+          body: JSON.stringify({
+            agent_id: this.taskForm.agent_id,
+            prompt: this.taskForm.prompt,
+            artifact_type: this.taskForm.artifact_type,
+          }),
+        });
+        this.taskModal = false;
+        this.tasks.unshift(t);
+        this.activeTask = t;
+        this.tab = 'tasks';
+      } catch (e) { alert('Failed: ' + e.message); }
+    },
+    async openTask(t) {
+      this.activeTask = await this.api('/api/tasks/' + t.id);
+    },
+    renderArtifact(task) {
+      if (!task || !task.artifact) return '';
+      if (task.artifact_type === 'SECURITY_REPORT') {
+        try { return marked.parse(task.artifact); } catch { return task.artifact; }
+      }
+      if (task.artifact_type === 'PATCH') {
+        return task.artifact.split('\n').map(line => {
+          const esc = line.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          if (line.startsWith('+') && !line.startsWith('+++'))
+            return `<span style="color:#4ade80">${esc}</span>`;
+          if (line.startsWith('-') && !line.startsWith('---'))
+            return `<span style="color:#ef4444">${esc}</span>`;
+          if (line.startsWith('@@'))
+            return `<span style="color:#22d3ee">${esc}</span>`;
+          return `<span style="color:#94a3b8">${esc}</span>`;
+        }).join('\n');
+      }
+      return `<span style="color:#e8ecf2">${task.artifact.replace(/</g,'&lt;')}</span>`;
+    },
+
+    // ---------- rating (U-5) ----------
+    openRatingModal(a) {
+      this.ratingAgent = a;
+      this.ratingForm = { stars: 5, comment: '' };
+      this.ratingModal = true;
+    },
+    async submitRating() {
+      if (!this.ratingAgent) return;
+      try {
+        const r = await this.api(`/api/agents/${this.ratingAgent.id}/rate`, {
+          method: 'POST',
+          body: JSON.stringify(this.ratingForm),
+        });
+        this.ratingModal = false;
+        this.ratingAgent.ratingAvg = r.ratingAvg;
+        this.ratingAgent.ratingCount = r.ratingCount;
+        await this.loadAgents();
+        this.toast(`Rated ${this.ratingAgent.name} ${this.ratingForm.stars}★`);
+      } catch (e) { alert('Failed: ' + e.message); }
+    },
+
+    // ---------- earnings (U-6) ----------
+    async loadEarnings() {
+      try { this.earnings = await this.api('/api/earnings'); } catch {}
+    },
+    async loadPayouts() {
+      try { this.payouts = await this.api('/api/payouts'); } catch {}
+    },
+    earningsByMonth() {
+      const map = {};
+      for (const e of this.earnings) {
+        if (!map[e.month]) map[e.month] = { month: e.month, tasks: 0, revenueCents: 0 };
+        map[e.month].tasks += e.tasks_completed;
+        map[e.month].revenueCents += Math.round(e.revenue_usd * 100);
+      }
+      return Object.values(map)
+        .map(r => ({ month: r.month, tasks: r.tasks, revenue: r.revenueCents / 100 }))
+        .sort((a, b) => b.month.localeCompare(a.month));
+    },
+    earningsAgentFilter: '',
+    earningsFiltered() {
+      const q = (this.earningsAgentFilter || '').toLowerCase();
+      return q ? this.earnings.filter(e => e.agent_name.toLowerCase().includes(q)) : this.earnings;
+    },
+
+    // ---------- worker doctor (U-7) ----------
+    async loadDoctor() {
+      this.doctorLoading = true;
+      try { this.doctorData = await this.api('/api/doctor'); } catch {}
+      this.doctorLoading = false;
+    },
   };
 }
