@@ -960,6 +960,284 @@ def create_app() -> FastAPI:
             raise HTTPException(404, "not found")
         return FileResponse(p, filename=name)
 
+    # ------------- agent marketplace (U-1, U-2, U-5) -------------
+    import json as _json
+    _AGENTS_FILE = settings.data_path / "agents.json"
+    _TASKS_FILE  = settings.data_path / "tasks.json"
+    _RATINGS_FILE = settings.data_path / "ratings.json"
+
+    def _load_json(p: "Path", default: Any) -> Any:
+        try:
+            return _json.loads(p.read_text()) if p.exists() else default
+        except Exception:
+            return default
+
+    def _save_json(p: "Path", data: Any) -> None:
+        p.write_text(_json.dumps(data, indent=2))
+
+    # Seed default agents if file is absent
+    _DEFAULT_AGENTS = [
+        {"id": "ag_001", "name": "CodeReviewer", "category": "dev",      "description": "Reviews pull requests and flags issues.", "ratingAvg": 4.7, "ratingCount": 23, "pricePerTask": 0.10},
+        {"id": "ag_002", "name": "DocWriter",    "category": "writing",   "description": "Generates technical docs and READMEs.",   "ratingAvg": 4.5, "ratingCount": 11, "pricePerTask": 0.05},
+        {"id": "ag_003", "name": "SecAuditor",   "category": "security",  "description": "Runs SAST scans and produces security reports.", "ratingAvg": 4.9, "ratingCount": 8, "pricePerTask": 0.25},
+        {"id": "ag_004", "name": "DataCleaner",  "category": "data",      "description": "Normalises and de-dupes CSV/JSON datasets.",  "ratingAvg": 4.2, "ratingCount": 15, "pricePerTask": 0.08},
+        {"id": "ag_005", "name": "SQLHelper",    "category": "data",      "description": "Translates natural-language to SQL queries.", "ratingAvg": 4.6, "ratingCount": 31, "pricePerTask": 0.04},
+        {"id": "ag_006", "name": "TestWriter",   "category": "dev",       "description": "Auto-generates unit tests for Python/JS.",   "ratingAvg": 4.3, "ratingCount": 19, "pricePerTask": 0.12},
+        {"id": "ag_007", "name": "TranslateAI",  "category": "writing",   "description": "Translates docs into 40+ languages.",        "ratingAvg": 4.8, "ratingCount": 44, "pricePerTask": 0.03},
+        {"id": "ag_008", "name": "SysMonitor",   "category": "ops",       "description": "Watches CPU/RAM and emails digests.",        "ratingAvg": 4.1, "ratingCount": 7,  "pricePerTask": 0.06},
+    ]
+
+    if not _AGENTS_FILE.exists():
+        _save_json(_AGENTS_FILE, _DEFAULT_AGENTS)
+
+    @app.get("/api/agents")
+    async def agents_list(q: str = Query(""), category: str = Query("")) -> list[dict]:
+        agents = _load_json(_AGENTS_FILE, _DEFAULT_AGENTS)
+        if q:
+            ql = q.lower()
+            agents = [a for a in agents if ql in a.get("name","").lower() or ql in a.get("description","").lower()]
+        if category:
+            agents = [a for a in agents if a.get("category","") == category]
+        return agents
+
+    @app.get("/api/agents/{agent_id}")
+    async def agents_get(agent_id: str) -> dict:
+        agents = _load_json(_AGENTS_FILE, _DEFAULT_AGENTS)
+        a = next((x for x in agents if x["id"] == agent_id), None)
+        if not a:
+            raise HTTPException(404, "agent not found")
+        return a
+
+    class RateBody(BaseModel):
+        stars: int
+        comment: str = ""
+
+    @app.post("/api/agents/{agent_id}/rate")
+    async def agents_rate(agent_id: str, body: RateBody) -> dict:
+        if not 1 <= body.stars <= 5:
+            raise HTTPException(400, "stars must be 1–5")
+        agents = _load_json(_AGENTS_FILE, _DEFAULT_AGENTS)
+        ratings = _load_json(_RATINGS_FILE, [])
+        a = next((x for x in agents if x["id"] == agent_id), None)
+        if not a:
+            raise HTTPException(404, "agent not found")
+        entry = {"agent_id": agent_id, "stars": body.stars, "comment": body.comment, "ts": time.time()}
+        ratings.append(entry)
+        _save_json(_RATINGS_FILE, ratings)
+        # recalculate average
+        agent_ratings = [r for r in ratings if r["agent_id"] == agent_id]
+        a["ratingAvg"] = round(sum(r["stars"] for r in agent_ratings) / len(agent_ratings), 2)
+        a["ratingCount"] = len(agent_ratings)
+        _save_json(_AGENTS_FILE, agents)
+        await get_audit().log(action="agent_rated", details=f"{agent_id} {body.stars}★",
+                              permission_level=0, approved_by_user=True)
+        return {"ok": True, "ratingAvg": a["ratingAvg"], "ratingCount": a["ratingCount"]}
+
+    # ------------- tasks (U-2, U-3, U-4) -------------
+    class TaskBody(BaseModel):
+        agent_id: str
+        prompt: str
+        artifact_type: str = "TEXT"   # TEXT | PATCH | SECURITY_REPORT
+
+    def _tasks_load() -> list[dict]:
+        return _load_json(_TASKS_FILE, [])
+
+    def _tasks_save(tasks: list[dict]) -> None:
+        _save_json(_TASKS_FILE, tasks)
+
+    _TASK_STEP_DELAY_SECONDS = 1.5
+
+    async def _run_agent_task(task_id: str, agent_id: str, prompt: str, artifact_type: str) -> None:
+        """Simulate an agent task with real-time WS progress."""
+        tasks = _tasks_load()
+        t = next((x for x in tasks if x["id"] == task_id), None)
+        if not t:
+            return
+
+        steps = [
+            (10,  "Initialising agent…"),
+            (25,  "Fetching context…"),
+            (45,  "Processing prompt…"),
+            (65,  "Generating output…"),
+            (85,  "Validating result…"),
+            (100, "Done"),
+        ]
+        for pct, msg in steps:
+            await asyncio.sleep(_TASK_STEP_DELAY_SECONDS)
+            t["progress"] = pct
+            t["status_msg"] = msg
+            _tasks_save(tasks)
+            await get_ws_manager().broadcast({
+                "type": "task_progress",
+                "task_id": task_id,
+                "progress": pct,
+                "status_msg": msg,
+            })
+
+        # Build a synthetic artifact
+        if artifact_type == "PATCH":
+            artifact = (
+                "--- a/app.py\n+++ b/app.py\n@@ -1,5 +1,6 @@\n"
+                " import os\n+import sys\n \n def main():\n-    pass\n+    print('hello')\n"
+            )
+        elif artifact_type == "SECURITY_REPORT":
+            artifact = (
+                "## Security Report\n\n### Critical\n- **SQL Injection** in `login()` — use parameterised queries.\n\n"
+                "### High\n- **XSS** in `render_user()` — escape HTML output.\n\n### Info\n- Dependencies are up-to-date.\n"
+            )
+        else:
+            artifact = f"Agent {agent_id} completed task for prompt: {prompt}"
+
+        t["status"] = "done"
+        t["artifact"] = artifact
+        t["artifact_type"] = artifact_type
+        t["finished_at"] = time.time()
+        _tasks_save(tasks)
+        await get_ws_manager().broadcast({
+            "type": "task_done",
+            "task_id": task_id,
+            "artifact_type": artifact_type,
+        })
+
+    @app.post("/api/tasks")
+    async def tasks_create(body: TaskBody) -> dict:
+        agents = _load_json(_AGENTS_FILE, _DEFAULT_AGENTS)
+        a = next((x for x in agents if x["id"] == body.agent_id), None)
+        if not a:
+            raise HTTPException(404, "agent not found")
+        task_id = f"task_{int(time.time() * 1000)}"
+        task = {
+            "id": task_id,
+            "agent_id": body.agent_id,
+            "agent_name": a["name"],
+            "prompt": body.prompt,
+            "artifact_type": body.artifact_type,
+            "status": "running",
+            "progress": 0,
+            "status_msg": "Queued…",
+            "artifact": None,
+            "created_at": time.time(),
+            "finished_at": None,
+        }
+        tasks = _tasks_load()
+        tasks.append(task)
+        _tasks_save(tasks)
+        asyncio.create_task(_run_agent_task(task_id, body.agent_id, body.prompt, body.artifact_type))
+        await get_audit().log(action="task_created", details=f"{task_id} agent={body.agent_id}",
+                              permission_level=0, approved_by_user=True)
+        return task
+
+    @app.get("/api/tasks")
+    async def tasks_list() -> list[dict]:
+        return list(reversed(_tasks_load()))
+
+    @app.get("/api/tasks/{task_id}")
+    async def tasks_get(task_id: str) -> dict:
+        t = next((x for x in _tasks_load() if x["id"] == task_id), None)
+        if not t:
+            raise HTTPException(404, "task not found")
+        return t
+
+    # ------------- earnings + payouts (U-6) -------------
+    _EARNINGS_FILE = settings.data_path / "earnings.json"
+    _PAYOUTS_FILE  = settings.data_path / "payouts.json"
+
+    def _ensure_earnings() -> None:
+        if not _EARNINGS_FILE.exists():
+            import datetime
+            now = datetime.datetime.utcnow()
+            rows = []
+            for mo in range(5, 0, -1):
+                # Subtract `mo` months from now using safe day-clamped arithmetic
+                total_months = now.year * 12 + (now.month - 1) - mo
+                y, m = divmod(total_months, 12)
+                m += 1   # convert 0-based month back to 1-based
+                for a in _DEFAULT_AGENTS[:4]:
+                    rows.append({
+                        "agent_id": a["id"],
+                        "agent_name": a["name"],
+                        "month": f"{y}-{m:02d}",
+                        "tasks_completed": (mo + 1) * 3,
+                        "revenue_usd": round((mo + 1) * 3 * a["pricePerTask"], 2),
+                    })
+            _save_json(_EARNINGS_FILE, rows)
+
+        if not _PAYOUTS_FILE.exists():
+            import datetime
+            now = datetime.datetime.utcnow()
+            payouts = [
+                {"id": "po_001", "amount_usd": 12.40, "status": "paid",    "paid_at": (now.replace(day=1)).isoformat()},
+                {"id": "po_002", "amount_usd":  8.75, "status": "paid",    "paid_at": (now.replace(day=1)).isoformat()},
+                {"id": "po_003", "amount_usd": 15.20, "status": "pending", "paid_at": None},
+            ]
+            _save_json(_PAYOUTS_FILE, payouts)
+
+    _ensure_earnings()
+
+    @app.get("/api/earnings")
+    async def earnings_get() -> list[dict]:
+        return _load_json(_EARNINGS_FILE, [])
+
+    @app.get("/api/payouts")
+    async def payouts_get() -> list[dict]:
+        return _load_json(_PAYOUTS_FILE, [])
+
+    # ------------- worker doctor (U-7) -------------
+    @app.get("/api/doctor")
+    async def doctor_get() -> dict:
+        """Health check with agent status, task queue depth, and optional Redis info."""
+        import shutil, subprocess, sys
+
+        # Docker reachable?
+        docker_ok = False
+        try:
+            r = subprocess.run(["docker", "info"], capture_output=True, timeout=4)
+            docker_ok = r.returncode == 0
+        except Exception:
+            docker_ok = bool(shutil.which("docker"))
+
+        # Redis reachable?
+        redis_status: dict = {"reachable": False, "queue_depth": 0, "error": None}
+        try:
+            import redis as _redis  # type: ignore
+            rc = _redis.Redis(host="localhost", port=6379, socket_timeout=2)
+            rc.ping()
+            redis_status["reachable"] = True
+            # Try to get Celery queue depths (default queue name is 'celery')
+            for qname in ["celery", "default", "high", "low"]:
+                depth = rc.llen(qname)
+                if depth:
+                    redis_status[f"queue_{qname}"] = depth
+            redis_status["queue_depth"] = rc.llen("celery")
+        except ImportError:
+            redis_status["error"] = "redis-py not installed"
+        except Exception as e:
+            redis_status["error"] = str(e)
+
+        # Per-agent running/queued counts from tasks file
+        all_tasks = _tasks_load()
+        agent_stats: list[dict] = []
+        agents = _load_json(_AGENTS_FILE, _DEFAULT_AGENTS)
+        for a in agents:
+            running  = sum(1 for t in all_tasks if t.get("agent_id") == a["id"] and t.get("status") == "running")
+            done     = sum(1 for t in all_tasks if t.get("agent_id") == a["id"] and t.get("status") == "done")
+            agent_stats.append({
+                "agent_id":   a["id"],
+                "agent_name": a["name"],
+                "running":    running,
+                "queued":     0,          # would come from Redis if workers are external
+                "done":       done,
+            })
+
+        platform_ok = True   # always true for local embedded workers
+
+        return {
+            "docker":       {"reachable": docker_ok},
+            "redis":        redis_status,
+            "platform":     {"reachable": platform_ok},
+            "agents":       agent_stats,
+        }
+
     # ------------- dashboard ws -------------
     @app.websocket("/api/ws")
     async def dash_ws(ws: WebSocket) -> None:

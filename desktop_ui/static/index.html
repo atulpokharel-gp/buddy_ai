@@ -107,6 +107,17 @@ table.k-v td:first-child{color:var(--muted);width:40%}
 .step-num{display:inline-flex;width:18px;height:18px;border-radius:50%;background:rgba(124,92,255,.2);color:#c4b5fd;font-size:10px;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px}
 .plan-step.done .step-num{background:rgba(74,222,128,.2);color:#86efac}
 .plan-step.active .step-num{background:rgba(34,211,238,.2);color:#7dd3fc}
+
+/* Diff viewer */
+.diff-view{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:11px;line-height:1.6;background:#08090f;border-radius:.6rem;padding:.8rem;overflow-x:auto;white-space:pre}
+
+/* Star rating */
+.stars span{cursor:pointer;font-size:1.5rem;transition:transform .1s}
+.stars span:hover{transform:scale(1.2)}
+
+/* Progress bar */
+.prog-bar{height:8px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}
+.prog-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#7c5cff,#22d3ee);transition:width .4s ease}
 </style>
 </head>
 <body x-data="guide()" x-init="init()" class="min-h-screen">
@@ -328,6 +339,216 @@ table.k-v td:first-child{color:var(--muted);width:40%}
           </button>
         </template>
       </aside>
+    </section>
+
+    <!-- AGENTS MARKETPLACE (U-1, U-5) -->
+    <section x-show="tab==='agents'" class="flex-1 overflow-y-auto p-6 scroll-pretty">
+      <div class="flex items-baseline justify-between mb-4">
+        <div>
+          <h2 class="text-lg font-semibold">Agent Marketplace</h2>
+          <p class="text-xs text-zinc-500">Browse, search and rate specialist agents.</p>
+        </div>
+        <button @click="openTaskModal()" class="btn btn-primary text-xs">+ New Task</button>
+      </div>
+
+      <!-- Search + Category filters -->
+      <div class="flex gap-2 mb-4 flex-wrap items-center">
+        <input x-model="agentQ" @input="filterAgents()" placeholder="Search agents…"
+               class="px-3 py-2 bg-black/40 rounded-lg border text-sm flex-1 min-w-0" style="border-color:var(--line)" />
+        <template x-for="cat in agentCategories" :key="cat">
+          <button @click="agentCategory=cat; filterAgents()"
+                  :class="agentCategory===cat ? 'tab-active' : 'btn-ghost'"
+                  class="btn text-xs" x-text="cat||'All'"></button>
+        </template>
+      </div>
+
+      <!-- Agent cards -->
+      <div class="grid grid-cols-2 gap-4" x-show="agents.length">
+        <template x-for="a in agents" :key="a.id">
+          <div class="glass rounded-xl p-4 hov flex flex-col gap-2">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="font-semibold truncate" x-text="a.name"></div>
+                <div class="text-xs text-zinc-500" x-text="a.description"></div>
+              </div>
+              <span class="chip violet flex-shrink-0" x-text="a.category"></span>
+            </div>
+            <div class="flex items-center gap-2 text-xs">
+              <span class="text-yellow-300" x-text="'★ '+(a.ratingAvg||0).toFixed(1)"></span>
+              <span class="text-zinc-500" x-text="'('+a.ratingCount+' reviews)'"></span>
+              <span class="ml-auto text-zinc-400">$<span x-text="(a.pricePerTask||0).toFixed(2)"></span>/task</span>
+            </div>
+            <div class="flex gap-2 mt-1">
+              <button @click="taskForm.agent_id=a.id; taskForm.agent_name=a.name; taskAgentQ=a.name; openTaskModal()"
+                      class="btn btn-primary text-xs flex-1">▶ Run task</button>
+              <button @click="openRatingModal(a)" class="btn btn-ghost text-xs">⭐ Rate</button>
+            </div>
+          </div>
+        </template>
+      </div>
+      <div x-show="!agents.length" class="text-zinc-500 text-center py-12">No agents match your search.</div>
+    </section>
+
+    <!-- TASKS (U-2, U-3, U-4) -->
+    <section x-show="tab==='tasks'" class="flex-1 flex overflow-hidden">
+      <!-- task list -->
+      <div class="w-72 border-r overflow-y-auto p-3 scroll-pretty" style="border-color:var(--line)">
+        <div class="flex items-center justify-between mb-3">
+          <span class="text-sm font-semibold">Tasks</span>
+          <button @click="openTaskModal()" class="btn btn-primary text-xs">+ New</button>
+        </div>
+        <template x-for="t in tasks" :key="t.id">
+          <button @click="openTask(t)"
+                  :class="activeTask?.id===t.id?'tab-active':'hover:bg-white/5'"
+                  class="block w-full text-left rounded-xl p-3 mb-2 text-xs">
+            <div class="flex items-center gap-2">
+              <span class="font-medium truncate flex-1" x-text="t.agent_name"></span>
+              <span class="chip" :class="t.status==='done'?'green':'orange'" x-text="t.status"></span>
+            </div>
+            <div class="text-zinc-500 truncate mt-0.5" x-text="t.prompt"></div>
+            <div class="prog-bar mt-2" x-show="t.status!=='done'">
+              <div class="prog-fill" :style="'width:'+t.progress+'%'"></div>
+            </div>
+          </button>
+        </template>
+        <div x-show="!tasks.length" class="text-zinc-500 text-center py-8 text-xs">No tasks yet.</div>
+      </div>
+
+      <!-- task detail -->
+      <div class="flex-1 overflow-y-auto p-6 scroll-pretty">
+        <div x-show="!activeTask" class="text-zinc-500 text-center py-20">Select or create a task.</div>
+        <template x-if="activeTask">
+          <div>
+            <div class="flex items-start gap-3 mb-4">
+              <div class="flex-1">
+                <div class="font-semibold text-base" x-text="activeTask.agent_name"></div>
+                <div class="text-xs text-zinc-400 mt-0.5" x-text="activeTask.prompt"></div>
+              </div>
+              <span class="chip" :class="activeTask.status==='done'?'green':'orange'" x-text="activeTask.status"></span>
+            </div>
+
+            <!-- progress -->
+            <div x-show="activeTask.status!=='done'" class="glass rounded-xl p-4 mb-4">
+              <div class="flex items-center justify-between mb-2 text-xs">
+                <span class="text-zinc-400" x-text="activeTask.status_msg||'Running…'"></span>
+                <span class="font-mono text-violet-300" x-text="activeTask.progress+'%'"></span>
+              </div>
+              <div class="prog-bar">
+                <div class="prog-fill" :style="'width:'+activeTask.progress+'%'"></div>
+              </div>
+            </div>
+
+            <!-- artifact -->
+            <div x-show="activeTask.artifact" class="glass rounded-xl p-4">
+              <div class="flex items-center gap-2 mb-3">
+                <span class="text-sm font-semibold">Artifact</span>
+                <span class="chip violet" x-text="activeTask.artifact_type"></span>
+              </div>
+              <!-- PATCH: diff view -->
+              <template x-if="activeTask.artifact_type==='PATCH'">
+                <pre class="diff-view" x-html="renderArtifact(activeTask)"></pre>
+              </template>
+              <!-- SECURITY_REPORT: markdown -->
+              <template x-if="activeTask.artifact_type==='SECURITY_REPORT'">
+                <div class="prose prose-invert prose-sm max-w-none" x-html="renderArtifact(activeTask)"></div>
+              </template>
+              <!-- TEXT: plain -->
+              <template x-if="activeTask.artifact_type==='TEXT'">
+                <pre class="text-xs text-zinc-300 whitespace-pre-wrap" x-text="activeTask.artifact"></pre>
+              </template>
+              <!-- Rate agent after done -->
+              <div class="mt-3 pt-3 border-t flex items-center gap-2" style="border-color:var(--line)"
+                   x-show="activeTask.status==='done'">
+                <span class="text-xs text-zinc-400">Happy with the result?</span>
+                <button @click="agents.find(a=>a.id===activeTask.agent_id) && openRatingModal(agents.find(a=>a.id===activeTask.agent_id))"
+                        class="btn btn-ghost text-xs">⭐ Rate this agent</button>
+              </div>
+            </div>
+          </div>
+        </template>
+      </div>
+    </section>
+
+    <!-- EARNINGS (U-6) -->
+    <section x-show="tab==='earnings'" class="flex-1 overflow-y-auto p-6 scroll-pretty">
+      <div class="flex items-baseline justify-between mb-4">
+        <div>
+          <h2 class="text-lg font-semibold">Creator Earnings</h2>
+          <p class="text-xs text-zinc-500">Revenue earned per agent, payout history.</p>
+        </div>
+        <button @click="loadEarnings(); loadPayouts()" class="btn btn-ghost text-xs">↻ Refresh</button>
+      </div>
+
+      <!-- Monthly summary -->
+      <div class="glass rounded-xl p-4 mb-4">
+        <div class="font-semibold mb-3 text-sm">Monthly summary</div>
+        <table class="w-full text-sm">
+          <thead><tr class="text-xs text-zinc-500 border-b" style="border-color:var(--line)">
+            <th class="text-left py-2">Month</th>
+            <th class="text-right py-2">Tasks</th>
+            <th class="text-right py-2">Revenue</th>
+          </tr></thead>
+          <tbody>
+            <template x-for="row in earningsByMonth()" :key="row.month">
+              <tr class="border-b text-xs" style="border-color:var(--line)">
+                <td class="py-2 font-mono text-zinc-300" x-text="row.month"></td>
+                <td class="py-2 text-right" x-text="row.tasks"></td>
+                <td class="py-2 text-right text-green-300 font-semibold" x-text="'$'+row.revenue.toFixed(2)"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Per-agent breakdown -->
+      <div class="glass rounded-xl p-4 mb-4">
+        <div class="flex items-center gap-2 mb-3">
+          <span class="font-semibold text-sm">Per-agent breakdown</span>
+          <input x-model="earningsAgentFilter" placeholder="filter agent…"
+                 class="ml-auto px-2 py-1 bg-black/40 rounded border text-xs" style="border-color:var(--line)" />
+        </div>
+        <table class="w-full text-xs">
+          <thead><tr class="text-zinc-500 border-b" style="border-color:var(--line)">
+            <th class="text-left py-1.5">Agent</th>
+            <th class="text-left py-1.5">Month</th>
+            <th class="text-right py-1.5">Tasks</th>
+            <th class="text-right py-1.5">Revenue</th>
+          </tr></thead>
+          <tbody>
+            <template x-for="(e,i) in earningsFiltered()" :key="i">
+              <tr class="border-b text-zinc-300" style="border-color:var(--line)">
+                <td class="py-1.5" x-text="e.agent_name"></td>
+                <td class="py-1.5 font-mono text-zinc-500" x-text="e.month"></td>
+                <td class="py-1.5 text-right" x-text="e.tasks_completed"></td>
+                <td class="py-1.5 text-right text-green-300" x-text="'$'+e.revenue_usd.toFixed(2)"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Payout history -->
+      <div class="glass rounded-xl p-4">
+        <div class="font-semibold mb-3 text-sm">Payout history</div>
+        <table class="w-full text-xs">
+          <thead><tr class="text-zinc-500 border-b" style="border-color:var(--line)">
+            <th class="text-left py-1.5">ID</th>
+            <th class="text-right py-1.5">Amount</th>
+            <th class="text-left py-1.5">Status</th>
+            <th class="text-left py-1.5">Date</th>
+          </tr></thead>
+          <tbody>
+            <template x-for="p in payouts" :key="p.id">
+              <tr class="border-b text-zinc-300" style="border-color:var(--line)">
+                <td class="py-1.5 font-mono text-zinc-500" x-text="p.id"></td>
+                <td class="py-1.5 text-right text-green-300 font-semibold" x-text="'$'+p.amount_usd.toFixed(2)"></td>
+                <td class="py-1.5"><span class="chip" :class="p.status==='paid'?'green':'orange'" x-text="p.status"></span></td>
+                <td class="py-1.5 font-mono text-zinc-500" x-text="p.paid_at ? p.paid_at.slice(0,10) : '—'"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
     </section>
 
     <!-- WORKFLOWS -->
@@ -860,6 +1081,59 @@ table.k-v td:first-child{color:var(--muted);width:40%}
           <template x-for="a in audit.slice().reverse()" :key="a.timestamp+a.action"><div class="text-zinc-400"><span class="text-zinc-600" x-text="(a.timestamp||'').slice(11,19)"></span> · <span class="text-violet-300" x-text="a.action"></span> · <span x-text="(a.details||'').slice(0,100)"></span></div></template>
         </div>
       </div>
+
+      <!-- Worker Doctor (U-7) -->
+      <div class="glass rounded-xl p-4 mt-4">
+        <div class="flex items-center gap-2 mb-3">
+          <span class="text-sm font-semibold">🩺 Worker Doctor</span>
+          <button @click="loadDoctor()" class="btn btn-ghost text-xs ml-auto" :disabled="doctorLoading">
+            <span x-show="!doctorLoading">↻ Check</span>
+            <span x-show="doctorLoading">checking…</span>
+          </button>
+        </div>
+        <div x-show="!doctorData && !doctorLoading" class="text-xs text-zinc-500">Click Check to run diagnostics.</div>
+        <div x-show="doctorData" class="space-y-3">
+          <!-- Platform row -->
+          <div class="flex gap-4 text-xs flex-wrap">
+            <span>Docker:
+              <span class="chip" :class="doctorData?.docker?.reachable?'green':'red'"
+                    x-text="doctorData?.docker?.reachable?'✓ reachable':'✗ not found'"></span>
+            </span>
+            <span>Redis:
+              <span class="chip" :class="doctorData?.redis?.reachable?'green':'orange'"
+                    x-text="doctorData?.redis?.reachable?'✓ reachable':'✗ unreachable'"></span>
+            </span>
+            <span x-show="doctorData?.redis?.reachable" class="text-zinc-400">
+              queue depth: <span class="font-mono text-violet-300" x-text="doctorData?.redis?.queue_depth||0"></span>
+            </span>
+            <span x-show="doctorData?.redis?.error" class="text-orange-400 text-[11px]" x-text="doctorData?.redis?.error"></span>
+          </div>
+          <!-- Per-agent table -->
+          <div x-show="(doctorData?.agents||[]).length">
+            <div class="text-xs text-zinc-500 mb-1">Agent status</div>
+            <table class="w-full text-xs">
+              <thead><tr class="text-zinc-500 border-b" style="border-color:var(--line)">
+                <th class="text-left py-1">Agent</th>
+                <th class="text-center py-1">Running</th>
+                <th class="text-center py-1">Queued</th>
+                <th class="text-center py-1">Done</th>
+              </tr></thead>
+              <tbody>
+                <template x-for="ag in doctorData.agents" :key="ag.agent_id">
+                  <tr class="border-b text-zinc-300" style="border-color:var(--line)">
+                    <td class="py-1" x-text="ag.agent_name"></td>
+                    <td class="py-1 text-center">
+                      <span :class="ag.running?'chip orange':''" x-text="ag.running||'—'"></span>
+                    </td>
+                    <td class="py-1 text-center" x-text="ag.queued||'—'"></td>
+                    <td class="py-1 text-center text-zinc-400" x-text="ag.done||'—'"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
     </section>
 
   </main>
@@ -904,6 +1178,85 @@ table.k-v td:first-child{color:var(--muted);width:40%}
       <p class="text-[10px] text-zinc-500 mt-1">
         ⚠ The remote must enable "Remote Control" in its Guide Settings. Every screenshot and click is audit-logged on the remote.
       </p>
+    </div>
+  </div>
+
+  <!-- TASK CREATION MODAL (U-2) -->
+  <div x-show="taskModal" class="voice-overlay" style="z-index:60" @click.self="taskModal=false">
+    <div class="voice-card glass" style="max-width:520px">
+      <h3 class="text-lg font-semibold mb-4">Create new task</h3>
+
+      <!-- Agent search -->
+      <div class="mb-3 relative">
+        <label class="text-xs text-zinc-400 mb-1 block">Agent</label>
+        <input x-model="taskAgentQ" @input="searchTaskAgents()"
+               placeholder="Search agents by name…"
+               class="input" />
+        <div x-show="taskAgentResults.length"
+             class="absolute left-0 right-0 mt-1 glass rounded-lg shadow-lg z-10 max-h-48 overflow-y-auto scroll-pretty">
+          <template x-for="a in taskAgentResults" :key="a.id">
+            <button @click="pickTaskAgent(a)"
+                    class="block w-full text-left px-3 py-2 hover:bg-white/10 text-sm">
+              <span class="font-medium" x-text="a.name"></span>
+              <span class="text-zinc-500 text-xs ml-2" x-text="a.category"></span>
+            </button>
+          </template>
+        </div>
+        <div x-show="taskForm.agent_id" class="mt-1 text-xs text-violet-300">
+          ✓ <span x-text="taskForm.agent_name"></span> selected
+        </div>
+      </div>
+
+      <!-- Prompt -->
+      <div class="mb-3">
+        <label class="text-xs text-zinc-400 mb-1 block">Prompt</label>
+        <textarea x-model="taskForm.prompt" rows="3"
+                  placeholder="Describe what you want the agent to do…"
+                  class="input" style="height:auto"></textarea>
+      </div>
+
+      <!-- Artifact type -->
+      <div class="mb-4">
+        <label class="text-xs text-zinc-400 mb-1 block">Artifact type</label>
+        <select x-model="taskForm.artifact_type" class="input">
+          <option value="TEXT">TEXT — plain text output</option>
+          <option value="PATCH">PATCH — diff / code patch</option>
+          <option value="SECURITY_REPORT">SECURITY_REPORT — markdown report</option>
+        </select>
+      </div>
+
+      <div class="flex gap-2">
+        <button @click="submitTask()" class="btn btn-primary flex-1">▶ Run task</button>
+        <button @click="taskModal=false" class="btn btn-ghost">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RATING MODAL (U-5) -->
+  <div x-show="ratingModal" class="voice-overlay" style="z-index:60" @click.self="ratingModal=false">
+    <div class="voice-card glass" style="max-width:420px">
+      <h3 class="text-lg font-semibold mb-1">Rate <span class="text-violet-300" x-text="ratingAgent?.name"></span></h3>
+      <p class="text-xs text-zinc-500 mb-4">Your rating helps other users choose the best agent.</p>
+
+      <!-- Stars -->
+      <div class="stars flex justify-center gap-1 mb-4">
+        <template x-for="n in [1,2,3,4,5]" :key="n">
+          <span @click="ratingForm.stars=n"
+                :style="n<=ratingForm.stars?'color:#fbbf24':'color:#374151'"
+                style="font-size:2rem;cursor:pointer;transition:color .1s">★</span>
+        </template>
+      </div>
+      <p class="text-center text-xs text-zinc-400 mb-4" x-text="['','Terrible','Poor','OK','Good','Excellent!'][ratingForm.stars]"></p>
+
+      <!-- Comment -->
+      <textarea x-model="ratingForm.comment" rows="3"
+                placeholder="Optional comment (what worked well, what didn't)…"
+                class="input mb-4" style="height:auto"></textarea>
+
+      <div class="flex gap-2">
+        <button @click="submitRating()" class="btn btn-primary flex-1">Submit rating</button>
+        <button @click="ratingModal=false" class="btn btn-ghost">Cancel</button>
+      </div>
     </div>
   </div>
 
